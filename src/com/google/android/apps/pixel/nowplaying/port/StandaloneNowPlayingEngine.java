@@ -164,6 +164,36 @@ public final class StandaloneNowPlayingEngine {
         sendSystemUiSettingsUpdate(enabled ? Boolean.TRUE : null, null, enabled, null);
     }
 
+    public int getAmbientOffsetX() {
+        try {
+            int val = Settings.Secure.getInt(
+                    context.getContentResolver(), "now_playing_offset_x", Integer.MIN_VALUE);
+            if (val != Integer.MIN_VALUE) return Math.max(-120, Math.min(120, val));
+        } catch (Throwable ignored) {
+        }
+        return Math.max(-120, Math.min(120, prefs.getInt("ambient_offset_x", 0)));
+    }
+
+    public int getAmbientOffsetY() {
+        try {
+            int val = Settings.Secure.getInt(
+                    context.getContentResolver(), "now_playing_offset_y", Integer.MIN_VALUE);
+            if (val != Integer.MIN_VALUE) return Math.max(-240, Math.min(160, val));
+        } catch (Throwable ignored) {
+        }
+        return Math.max(-240, Math.min(160, prefs.getInt("ambient_offset_y", 0)));
+    }
+
+    public void setAmbientOffset(int xDp, int yDp) {
+        int clampedX = Math.max(-120, Math.min(120, xDp));
+        int clampedY = Math.max(-240, Math.min(160, yDp));
+        prefs.edit()
+                .putInt("ambient_offset_x", clampedX)
+                .putInt("ambient_offset_y", clampedY)
+                .apply();
+        sendSystemUiSettingsUpdate(null, null, null, null, clampedX, clampedY);
+    }
+
     public boolean isNotificationsEnabled() {
         return prefs.getBoolean("notifications_enabled", true);
     }
@@ -207,6 +237,16 @@ public final class StandaloneNowPlayingEngine {
 
     private void sendSystemUiSettingsUpdate(
             Boolean enabled, Boolean lockscreenButton, Boolean autoDetect, String musicApp) {
+        sendSystemUiSettingsUpdate(enabled, lockscreenButton, autoDetect, musicApp, null, null);
+    }
+
+    private void sendSystemUiSettingsUpdate(
+            Boolean enabled,
+            Boolean lockscreenButton,
+            Boolean autoDetect,
+            String musicApp,
+            Integer offsetX,
+            Integer offsetY) {
         try {
             Intent intent = new Intent(ACTION_UPDATE_SYSTEMUI_SETTINGS);
             intent.setPackage(SYSTEMUI_PACKAGE);
@@ -216,6 +256,8 @@ public final class StandaloneNowPlayingEngine {
             }
             if (autoDetect != null) intent.putExtra("auto_detect", autoDetect.booleanValue());
             if (musicApp != null) intent.putExtra("music_app", musicApp);
+            if (offsetX != null) intent.putExtra("offset_x", offsetX.intValue());
+            if (offsetY != null) intent.putExtra("offset_y", offsetY.intValue());
             context.sendBroadcast(intent);
         } catch (Throwable t) {
             Log.w(TAG, "Failed syncing settings to SystemUI", t);
