@@ -164,6 +164,22 @@ public final class StandaloneNowPlayingEngine {
         sendSystemUiSettingsUpdate(enabled ? Boolean.TRUE : null, null, enabled, null);
     }
 
+    public boolean isScreenOffAutoDetectEnabled() {
+        try {
+            int val = Settings.Secure.getInt(
+                    context.getContentResolver(), "now_playing_screen_off_auto_detect", -1);
+            if (val == 0 || val == 1) return val == 1;
+        } catch (Throwable ignored) {
+        }
+        return prefs.getBoolean("screen_off_auto_detect_enabled", false);
+    }
+
+    public void setScreenOffAutoDetectEnabled(boolean enabled) {
+        prefs.edit().putBoolean("screen_off_auto_detect_enabled", enabled).apply();
+        sendSystemUiSettingsUpdate(
+                enabled ? Boolean.TRUE : null, null, null, null, null, null, enabled);
+    }
+
     public int getAmbientOffsetX() {
         try {
             int val = Settings.Secure.getInt(
@@ -237,7 +253,8 @@ public final class StandaloneNowPlayingEngine {
 
     private void sendSystemUiSettingsUpdate(
             Boolean enabled, Boolean lockscreenButton, Boolean autoDetect, String musicApp) {
-        sendSystemUiSettingsUpdate(enabled, lockscreenButton, autoDetect, musicApp, null, null);
+        sendSystemUiSettingsUpdate(
+                enabled, lockscreenButton, autoDetect, musicApp, null, null, null);
     }
 
     private void sendSystemUiSettingsUpdate(
@@ -247,6 +264,18 @@ public final class StandaloneNowPlayingEngine {
             String musicApp,
             Integer offsetX,
             Integer offsetY) {
+        sendSystemUiSettingsUpdate(
+                enabled, lockscreenButton, autoDetect, musicApp, offsetX, offsetY, null);
+    }
+
+    private void sendSystemUiSettingsUpdate(
+            Boolean enabled,
+            Boolean lockscreenButton,
+            Boolean autoDetect,
+            String musicApp,
+            Integer offsetX,
+            Integer offsetY,
+            Boolean screenOffAutoDetect) {
         try {
             Intent intent = new Intent(ACTION_UPDATE_SYSTEMUI_SETTINGS);
             intent.setPackage(SYSTEMUI_PACKAGE);
@@ -258,6 +287,9 @@ public final class StandaloneNowPlayingEngine {
             if (musicApp != null) intent.putExtra("music_app", musicApp);
             if (offsetX != null) intent.putExtra("offset_x", offsetX.intValue());
             if (offsetY != null) intent.putExtra("offset_y", offsetY.intValue());
+            if (screenOffAutoDetect != null) {
+                intent.putExtra("screen_off_auto_detect", screenOffAutoDetect.booleanValue());
+            }
             context.sendBroadcast(intent);
         } catch (Throwable t) {
             Log.w(TAG, "Failed syncing settings to SystemUI", t);

@@ -27,6 +27,7 @@ import java.lang.reflect.Method;
 public final class LockScreenSettingsOverlay {
     private static final String KEY_LOCKSCREEN_BUTTON = "now_playing_lockscreen_button";
     private static final String KEY_AUTO_DETECT = "now_playing_auto_detect";
+    private static final String KEY_SCREEN_OFF_AUTO_DETECT = "now_playing_screen_off_auto_detect";
     private static final String KEY_POSITION = "now_playing_lockscreen_position";
 
     private static final int MIN_X_DP = -120;
@@ -43,6 +44,10 @@ public final class LockScreenSettingsOverlay {
         if (KEY_AUTO_DETECT.equals(key)) {
             return StandaloneNowPlayingEngine.getInstance(context).isAutoDetectEnabled() ? 1 : 0;
         }
+        if (KEY_SCREEN_OFF_AUTO_DETECT.equals(key)) {
+            return StandaloneNowPlayingEngine.getInstance(context).isScreenOffAutoDetectEnabled()
+                    ? 1 : 0;
+        }
         return -1;
     }
 
@@ -52,6 +57,8 @@ public final class LockScreenSettingsOverlay {
             StandaloneNowPlayingEngine.getInstance(context).setLockscreenButtonEnabled(checked);
         } else if (KEY_AUTO_DETECT.equals(key)) {
             StandaloneNowPlayingEngine.getInstance(context).setAutoDetectEnabled(checked);
+        } else if (KEY_SCREEN_OFF_AUTO_DETECT.equals(key)) {
+            StandaloneNowPlayingEngine.getInstance(context).setScreenOffAutoDetectEnabled(checked);
         }
     }
 
