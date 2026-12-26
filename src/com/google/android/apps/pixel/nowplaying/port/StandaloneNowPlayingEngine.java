@@ -86,6 +86,13 @@ public final class StandaloneNowPlayingEngine {
             "com.google.android.ambientindication.extra.ICON_DESCRIPTION";
     private static final long AMBIENT_TTL_MILLIS = 180_000L;
 
+    private static final String PREF_HISTORY_JSON = "history_json";
+    private static final String PREF_HISTORY_CLEARED_AT = "history_cleared_at";
+    private static final String PREF_DELETED_TIMESTAMPS = "deleted_history_timestamps";
+    private static final String EXTRA_SETTING_CLEAR_HISTORY = "clear_history";
+    private static final String EXTRA_SETTING_REMOVE_HISTORY_TIMESTAMPS =
+            "remove_history_timestamps";
+
     private static StandaloneNowPlayingEngine instance;
 
     public static synchronized StandaloneNowPlayingEngine getInstance(Context context) {
@@ -294,6 +301,72 @@ public final class StandaloneNowPlayingEngine {
         } catch (Throwable t) {
             Log.w(TAG, "Failed syncing settings to SystemUI", t);
         }
+    }
+
+    private void sendSystemUiHistoryClear() {
+        try {
+            Intent intent = new Intent(ACTION_UPDATE_SYSTEMUI_SETTINGS);
+            intent.setPackage(SYSTEMUI_PACKAGE);
+            intent.putExtra(EXTRA_SETTING_CLEAR_HISTORY, true);
+            context.sendBroadcast(intent);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed syncing history clear to SystemUI", t);
+        }
+    }
+
+    private void sendSystemUiHistoryRemoveTimestamps(Set<Long> timestamps) {
+        if (timestamps == null || timestamps.isEmpty()) return;
+        try {
+            long[] arr = new long[timestamps.size()];
+            int idx = 0;
+            for (Long ts : timestamps) {
+                arr[idx++] = ts != null ? ts.longValue() : 0L;
+            }
+            Intent intent = new Intent(ACTION_UPDATE_SYSTEMUI_SETTINGS);
+            intent.setPackage(SYSTEMUI_PACKAGE);
+            intent.putExtra(EXTRA_SETTING_REMOVE_HISTORY_TIMESTAMPS, arr);
+            context.sendBroadcast(intent);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed syncing history removals to SystemUI", t);
+        }
+    }
+
+    private Set<Long> getDeletedTimestamps() {
+        Set<Long> result = new HashSet<>();
+        Set<String> stored = prefs.getStringSet(PREF_DELETED_TIMESTAMPS, null);
+        if (stored != null) {
+            for (String s : stored) {
+                try {
+                    result.add(Long.parseLong(s));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return result;
+    }
+
+    private void recordDeletedTimestamps(Set<Long> removed) {
+        if (removed == null || removed.isEmpty()) return;
+        long clearedAt = prefs.getLong(PREF_HISTORY_CLEARED_AT, 0L);
+        Set<String> updated = new HashSet<>();
+        Set<String> existing = prefs.getStringSet(PREF_DELETED_TIMESTAMPS, null);
+        if (existing != null) {
+            for (String s : existing) {
+                try {
+                    long ts = Long.parseLong(s);
+                    if (ts > clearedAt) {
+                        updated.add(s);
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        for (Long ts : removed) {
+            if (ts != null && ts > clearedAt) {
+                updated.add(String.valueOf(ts));
+            }
+        }
+        prefs.edit().putStringSet(PREF_DELETED_TIMESTAMPS, updated).apply();
     }
 
     public boolean hasPacks() {
@@ -869,12 +942,20 @@ public final class StandaloneNowPlayingEngine {
                 }
             }
 
+            long clearedAt = prefs.getLong(PREF_HISTORY_CLEARED_AT, 0L);
+            Set<Long> deletedTimestamps = getDeletedTimestamps();
+
             boolean modified = false;
             for (int i = 0; i < sysArr.length(); i++) {
                 JSONObject item = sysArr.optJSONObject(i);
                 if (item == null) continue;
                 long ts = item.optLong("timestamp", 0L);
-                if (ts <= 0L || existingTimestamps.contains(ts)) continue;
+                if (ts <= 0L
+                        || ts <= clearedAt
+                        || existingTimestamps.contains(ts)
+                        || deletedTimestamps.contains(ts)) {
+                    continue;
+                }
 
                 String title = item.optString("rawTitle", "").trim();
                 if (title.isEmpty()) {
@@ -975,6 +1056,44 @@ public final class StandaloneNowPlayingEngine {
         }
     }
 
+    public synchronized void clearAllHistory() {
+        long maxTs = System.currentTimeMillis();
+        try {
+            String raw = prefs.getString(PREF_HISTORY_JSON, "[]");
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null) {
+                    long ts = o.optLong("timestamp", 0L);
+                    if (ts > maxTs) maxTs = ts;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            String sysRaw = Settings.Secure.getString(
+                    context.getContentResolver(), "now_playing_history");
+            if (sysRaw != null && !sysRaw.trim().isEmpty()) {
+                JSONArray sysArr = new JSONArray(sysRaw);
+                for (int i = 0; i < sysArr.length(); i++) {
+                    JSONObject item = sysArr.optJSONObject(i);
+                    if (item != null) {
+                        long ts = item.optLong("timestamp", 0L);
+                        if (ts > maxTs) maxTs = ts;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        prefs.edit()
+                .putString(PREF_HISTORY_JSON, "[]")
+                .putLong(PREF_HISTORY_CLEARED_AT, maxTs)
+                .remove(PREF_DELETED_TIMESTAMPS)
+                .apply();
+        sendSystemUiHistoryClear();
+        Log.i(TAG, "Cleared all Now Playing history (watermark=" + maxTs + ")");
+    }
+
     public synchronized void removeByTimestamps(List<?> timestamps) {
         if (timestamps == null || timestamps.isEmpty()) return;
         Set<Long> tsSet = new HashSet<>();
@@ -983,8 +1102,9 @@ public final class StandaloneNowPlayingEngine {
                 tsSet.add(((Number) obj).longValue());
             }
         }
+        if (tsSet.isEmpty()) return;
         try {
-            String raw = prefs.getString("history_json", "[]");
+            String raw = prefs.getString(PREF_HISTORY_JSON, "[]");
             JSONArray arr = new JSONArray(raw);
             JSONArray kept = new JSONArray();
             for (int i = 0; i < arr.length(); i++) {
@@ -993,26 +1113,42 @@ public final class StandaloneNowPlayingEngine {
                     kept.put(o);
                 }
             }
-            prefs.edit().putString("history_json", kept.toString()).apply();
+            prefs.edit().putString(PREF_HISTORY_JSON, kept.toString()).apply();
         } catch (Throwable ignored) {
         }
+        recordDeletedTimestamps(tsSet);
+        sendSystemUiHistoryRemoveTimestamps(tsSet);
     }
 
     public synchronized void removeByTrackIds(List<String> mediaIds) {
-        if (mediaIds == null || mediaIds.isEmpty()) return;
+        // In INowPlayingRelayService, an empty/null list signals "Clear all history".
+        if (mediaIds == null || mediaIds.isEmpty()) {
+            clearAllHistory();
+            return;
+        }
         Set<String> idSet = new HashSet<>(mediaIds);
+        Set<Long> removedTimestamps = new HashSet<>();
         try {
-            String raw = prefs.getString("history_json", "[]");
+            String raw = prefs.getString(PREF_HISTORY_JSON, "[]");
             JSONArray arr = new JSONArray(raw);
             JSONArray kept = new JSONArray();
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.getJSONObject(i);
-                if (!idSet.contains(o.optString("mediaId", ""))) {
+                if (idSet.contains(o.optString("mediaId", ""))) {
+                    long ts = o.optLong("timestamp", -1L);
+                    if (ts > 0L) {
+                        removedTimestamps.add(ts);
+                    }
+                } else {
                     kept.put(o);
                 }
             }
-            prefs.edit().putString("history_json", kept.toString()).apply();
+            prefs.edit().putString(PREF_HISTORY_JSON, kept.toString()).apply();
         } catch (Throwable ignored) {
+        }
+        if (!removedTimestamps.isEmpty()) {
+            recordDeletedTimestamps(removedTimestamps);
+            sendSystemUiHistoryRemoveTimestamps(removedTimestamps);
         }
     }
 

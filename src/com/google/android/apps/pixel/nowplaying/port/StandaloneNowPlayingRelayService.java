@@ -221,14 +221,14 @@ public class StandaloneNowPlayingRelayService extends Service {
                 case 17: { // removeByTimestamps(List)
                     ArrayList<Object> list = new ArrayList<>();
                     data.readList(list, getClass().getClassLoader());
+                    engine.removeByTimestamps(list);
                     if (reply != null) reply.writeNoException();
-                    worker.execute(() -> engine.removeByTimestamps(list));
                     return true;
                 }
                 case 18: { // removeByTrackIds(List<String>)
                     List<String> ids = data.createStringArrayList();
+                    engine.removeByTrackIds(ids);
                     if (reply != null) reply.writeNoException();
-                    worker.execute(() -> engine.removeByTrackIds(ids));
                     return true;
                 }
                 case 19: { // getInterfaceVersion()
